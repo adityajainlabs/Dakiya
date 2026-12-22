@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mitti &amp; Rang | Demo store</title>
+<style>
+  :root { --ink: #2b211c; --muted: #6f625a; --line: #e2d8ce; --brick: #9c3d24; --ok: #22633f; --bad: #a3261f; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.5 system-ui, "Segoe UI", sans-serif; color: var(--ink); background: #fff; }
+  main, header { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding-top: 24px; }
+  .brand { font: 700 24px Georgia, serif; }
+  .mode { font-size: 14px; color: var(--muted); }
+  h1 { font: 700 36px/1.15 Georgia, serif; margin: 40px 0 24px; }
+  .customer { display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 24px; }
+  label { flex: 1 1 240px; font-size: 14px; font-weight: 600; }
+  input { display: block; width: 100%; margin-top: 4px; padding: 10px 12px; font: inherit; font-weight: 400;
+          border: 1px solid #9a8c82; border-radius: 6px; }
+  #status { min-height: 52px; padding: 12px 16px; margin-bottom: 24px; border-radius: 6px; background: #f6f2ee; }
+  #status.ok { background: #e6f2ea; color: var(--ok); }
+  #status.bad { background: #fbe9e7; color: var(--bad); }
+  #products { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 24px; padding-bottom: 48px; }
+  .card { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .card svg { display: block; width: 100%; height: auto; }
+  .info { display: flex; flex-direction: column; flex: 1; padding: 16px; }
+  h2 { font-size: 18px; margin: 0 0 4px; }
+  .info p { margin: 0 0 16px; color: var(--muted); font-size: 14px; }
+  .buy { display: flex; justify-content: space-between; align-items: center; margin-top: auto; }
+  .price { font-size: 20px; font-weight: 700; }
+  button { padding: 10px 28px; font: inherit; font-weight: 600; color: #fff; background: var(--brick); border: 0;
+           border-radius: 6px; cursor: pointer; }
+  button:hover { background: #7f2f1a; }
+  button:disabled { opacity: .5; cursor: default; }
+  :focus-visible { outline: 3px solid #2f6fb0; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Mitti &amp; Rang</div>
+  <div class="mode">Demo store. Test mode, no real money.</div>
+</header>
+<main>
+  <h1>Handmade art for your walls</h1>
+  <div class="customer">
+    <label>Your name <input id="name" autocomplete="name" maxlength="80" value="Demo Customer"></label>
+    <label>WhatsApp number <input id="phone" type="tel" autocomplete="tel"></label>
+  </div>
+  <div id="status" role="status">Choose a product to start a test payment.</div>
+  <div id="products"></div>
+</main>
+
+<template id="art-warli">
+  <svg viewBox="0 0 320 220" aria-hidden="true"><rect width="320" height="220" fill="#8b3a22"/>
+    <g fill="none" stroke="#fff4e6" stroke-width="3" stroke-linecap="round">
+      <circle cx="262" cy="48" r="17"/><path d="M262 20v-8M262 84v-8M234 48h-8M298 48h-8M242 28l-6-6M288 74l-6-6M282 28l6-6M236 74l6-6"/>
+      <path d="M30 182h260M42 182v-56h66v56M32 128l43-42 43 42M66 182v-30h18v30"/>
+      <path d="M150 182l-5-20M156 182l5-20M200 182l-5-20M206 182l5-20M250 182l-5-20M256 182l5-20M166 138l12 10 12-10M216 138l12 10 12-10"/></g>
+    <g fill="#fff4e6"><circle cx="153" cy="120" r="7"/><path d="M139 130h28l-14 17zM153 147l12 17h-24z"/>
+      <circle cx="203" cy="120" r="7"/><path d="M189 130h28l-14 17zM203 147l12 17h-24z"/>
+      <circle cx="253" cy="120" r="7"/><path d="M239 130h28l-14 17zM253 147l12 17h-24z"/></g></svg>
+</template>
+<template id="art-plate">
+  <svg viewBox="0 0 320 220" aria-hidden="true"><rect width="320" height="220" fill="#e9dfd0"/>
+    <circle cx="160" cy="110" r="92" fill="#1d4f91"/><circle cx="160" cy="110" r="84" fill="#f8fafc"/>
+    <circle cx="160" cy="110" r="76" fill="none" stroke="#2a9aa8" stroke-width="7" stroke-dasharray="4 11.9" stroke-linecap="round"/>
+    <g fill="#1d4f91"><ellipse id="petal" cx="160" cy="75" rx="11" ry="25"/>
+      <use href="#petal" transform="rotate(60 160 110)"/><use href="#petal" transform="rotate(120 160 110)"/>
+      <use href="#petal" transform="rotate(180 160 110)"/><use href="#petal" transform="rotate(240 160 110)"/>
+      <use href="#petal" transform="rotate(300 160 110)"/></g>
+    <circle cx="160" cy="110" r="11" fill="#e0a32e"/></svg>
+</template>
+<template id="art-macrame">
+  <svg viewBox="0 0 320 220" aria-hidden="true"><rect width="320" height="220" fill="#5f7161"/>
+    <path d="M90 52L160 14l70 38" fill="none" stroke="#f3eadb" stroke-width="3"/>
+    <rect x="74" y="48" width="172" height="9" rx="4.5" fill="#8a5a33"/>
+    <g fill="none" stroke="#f3eadb" stroke-width="5" stroke-linecap="round">
+      <path d="M90 56l70 66 70-66M113 56l47 44 47-44M137 56l23 22 23-22M90 56v78M230 56v78M90 90l70 66 70-66"/>
+      <path d="M90 124v36M104 137v36M118 118v68M132 130v68M146 142v64M160 156v54M174 142v64M188 130v68M202 118v68M216 137v36M230 124v36"/></g></svg>
+</template>
+
+<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+<script>
+const DATA = __DATA__;
+const $ = (id) => document.getElementById(id);
+const rupees = (paise) => "₹" + (paise / 100).toLocaleString("en-IN");
+
+function show(text, kind = "") {  // textContent, so text from outside is never run as HTML
+  $("status").textContent = text;
+  $("status").className = kind;
+}
+function setBusy(busy) {
+  document.querySelectorAll("button").forEach((b) => { b.disabled = busy; });
+}
+async function post(path, body) {
+  const r = await fetch("/demo-store/" + path, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Please check your details and try again.");
+  return data;
+}
+
+async function buy(product) {
+  if (!window.Razorpay) return show("Razorpay Checkout did not load. Check your internet and reload.", "bad");
+  setBusy(true);
+  show("Creating your order...");
+  let order;
+  try {
+    order = await post("create-order", {
+      product_id: product.id, amount: product.amount, name: $("name").value.trim(), phone: $("phone").value,
+    });
+  } catch (e) {
+    setBusy(false);
+    return show(e.message, "bad");
+  }
+
+  let failed = false;
+  const checkout = new Razorpay({
+    key: order.key_id, order_id: order.order_id, amount: order.amount, currency: order.currency,
+    name: "Mitti & Rang", description: product.name,
+    prefill: { name: $("name").value.trim(), contact: order.contact },
+    theme: { color: "#9c3d24" },
+    handler: async (response) => {  // success: the order counts as paid only after our server checks the signature
+      show("Checking your payment...");
+      try {
+        await post("verify-payment", {
+          razorpay_order_id: response.razorpay_order_id,
+          razorpay_payment_id: response.razorpay_payment_id,
+          razorpay_signature: response.razorpay_signature,
+        });
+        show(`Payment successful. Order ${order.order_number} is confirmed.`, "ok");
+      } catch (e) {
+        show(`We could not confirm the payment for order ${order.order_number}: ${e.message}`, "bad");
+      }
+      setBusy(false);
+    },
+    modal: { ondismiss: () => {
+      setBusy(false);
+      if (!failed) show(`Payment window closed. Order ${order.order_number} is not paid yet.`);
+    } },
+  });
+  checkout.on("payment.failed", (response) => {  // the window stays open, so the customer can retry there
+    failed = true;
+    show(`Payment failed for order ${order.order_number}: ${response.error.description}`, "bad");
+  });
+  show(`Order ${order.order_number} created. Complete the payment in the Razorpay window.`);
+  checkout.open();
+}
+
+$("phone").value = DATA.phone;
+for (const p of DATA.products) {
+  const card = document.createElement("article");
+  card.className = "card";
+  card.innerHTML = '<div class="info"><h2></h2><p></p><div class="buy"><span class="price"></span><button>Buy</button></div></div>';
+  card.prepend($("art-" + p.id).content.cloneNode(true));
+  card.querySelector("h2").textContent = p.name;
+  card.querySelector("p").textContent = p.description;
+  card.querySelector(".price").textContent = rupees(p.amount);
+  const button = card.querySelector("button");
+  button.setAttribute("aria-label", "Buy " + p.name);
+  button.onclick = () => buy(p);
+  $("products").append(card);
+}
+</script>
+</body>
+</html>

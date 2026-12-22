@@ -9,7 +9,7 @@ class Settings(BaseSettings):
     # Kipps
     kipps_base_url: str = "https://backend.kipps.ai"
     kipps_api_key: str = ""
-    kipps_auth_prefix: str = "Bearer"
+    kipps_auth_prefix: str = "Api-Key"  # "Bearer" gives 401: that one is for dashboard logins
     kipps_org_id: str = ""
     kipps_whatsapp_agent_uuid: str = ""
 
@@ -45,9 +45,27 @@ class Settings(BaseSettings):
     # Behaviour
     payment_check_delay_min: int = 15
     payment_followup_delay_hours: int = 6
+    # Kipps lets the LLM fill in `phone`, so a tool call must also carry that contact's token (app/sender.py).
+    verify_sender: bool = False
+    sender_token_secret: str = ""
+    tracking_poll_seconds: int = 30      # how often Dakiya asks the courier about shipped orders
+    feedback_delay_min: int = 120        # delivered -> ask for feedback
+    ndr_reminder_min: int = 240          # delivery failed, customer silent -> remind
+    ndr_escalate_min: int = 1200         # still silent after the reminder -> a human calls
+    ndr_max_attempts: int = 3            # the courier returns the parcel after this many tries
+    return_window_days: int = 7
+    return_followup_min: int = 1440      # return request still open -> update the customer, nudge the owner
     tools_api_key: str = "change-me"
     owner_phone: str = ""
     dry_run: bool = True
+
+    # Demo storefront (/demo-store)
+    demo_phone: str = ""
+
+    @property
+    def use_mock_courier(self) -> bool:
+        """No Delhivery token means the demo: tracking comes from app/mock_delhivery.py (see /demo-panel)."""
+        return not self.delhivery_token
 
 
 @lru_cache

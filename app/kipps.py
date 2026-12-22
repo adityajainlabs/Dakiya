@@ -1,17 +1,27 @@
 """Thin client for the Kipps.AI API.
 
-Endpoints come from https://backend.kipps.ai/api/schema/ :
-  Contacts : /api/v1/contacts/contacts/ (create, update), /api/v1/contacts/view-details/{phone}/
-  Template : /integrations/whatsapp-agent/send-template/
-  Campaign : /campaign/webhook/{campaign_uuid}/inbound/
+Checked against the live API and https://backend.kipps.ai/api/schema/ on 22 Dec 2026:
+  Auth     : header `Authorization: Api-Key <key>` ("Bearer" is for dashboard logins and gives 401)
+  Contacts : POST /api/v1/contacts/contacts/ and PATCH .../{id}/ take
+             first_name, last_name, phone_number, tags (list of tag NAMES), custom_fields (name -> value)
+  Lookup   : GET /api/v1/contacts/view-details/{phone}/ answers 200 with "id": null for an unknown number
+  Template : POST /integrations/whatsapp-agent/send-template/ takes to, template_name, parameters, agent_uuid
+  Campaign : POST /campaign/webhook/{campaign_uuid}/inbound/
 
-VERIFY: the exact JSON shape for contact custom fields and tags is not documented in the
-schema we could read. Run scripts/probe_kipps.py once, then fix `_contact_payload` below.
+  PATCH    : custom_fields are MERGED (a field is cleared only by sending null); tags are REPLACED.
+             So upsert_contact reads the old tags first and sends old + new together.
+
+  Sender   : Kipps does NOT tell an API Function who is chatting; the LLM passes the number. So every
+             contact we save also gets a `dakiya_token` field, which /tools/* check. See app/sender.py.
+
+VERIFY: the shape of `parameters` (the schema allows anything). It can only be tested once a real
+template is approved.
 """
 from typing import Any
 
 import httpx
 
+from .sender import TOKEN_FIELD, sender_token
 from .config import get_settings
 from .utils import log
 
@@ -24,15 +34,11 @@ class Kipps:
     def __init__(self) -> None:
         s = get_settings()
         self.s = s
-        self.client = httpx.AsyncClient(
-            base_url=s.kipps_base_url,
-            timeout=20,
-            headers={
-                "Authorization": f"{s.kipps_auth_prefix} {s.kipps_api_key}".strip(),
-                "X-Organization-ID": s.kipps_org_id,
-                "Content-Type": "application/json",
-            },
-        )
+        headers = {"Authorization": f"{s.kipps_auth_prefix} {s.kipps_api_key}".strip(),
+                   "Content-Type": "application/json"}
+        if s.kipps_org_id:  # the key already belongs to one organisation, so this is optional
+            headers["X-Organization-ID"] = s.kipps_org_id
+        self.client = httpx.AsyncClient(base_url=s.kipps_base_url, timeout=20, headers=headers)
 
     async def _req(self, method: str, path: str, **kw) -> Any:
         r = await self.client.request(method, path, **kw)
@@ -44,13 +50,18 @@ class Kipps:
 
     # ---------- Contacts (SAVE) ----------
     async def get_contact(self, phone: str) -> dict | None:
-        return await self._req("GET", f"/api/v1/contacts/view-details/{phone}/")
+        contact = await self._req("GET", f"/api/v1/contacts/view-details/{phone}/")
+        return contact if contact and contact.get("id") else None  # unknown number: 200 with "id": null
 
     def _contact_payload(self, phone: str, name: str | None, fields: dict, tags: list[str]) -> dict:
-        # VERIFY against a real contact from probe_kipps.py
-        body: dict[str, Any] = {"phone_number": phone, "custom_fields": fields}
+        body: dict[str, Any] = {"phone_number": phone}
+        if fields:
+            body["custom_fields"] = fields
         if name:
-            body["name"] = name
+            first, _, last = name.strip().partition(" ")
+            body["first_name"] = first
+            if last:
+                body["last_name"] = last
         if tags:
             body["tags"] = tags
         return body
@@ -58,24 +69,26 @@ class Kipps:
     async def upsert_contact(
         self, phone: str, name: str | None = None, fields: dict | None = None, tags: list[str] | None = None
     ) -> dict:
-        """Create the contact if missing, otherwise patch it. Tags are added, not replaced."""
+        """Create the contact if missing, otherwise patch it. Tags and fields are added, never removed."""
         fields, tags = fields or {}, tags or []
         if self.s.dry_run:
             log.info("[DRY_RUN] upsert contact %s fields=%s tags=%s", phone, fields, tags)
             return {"dry_run": True}
 
+        if self.s.sender_token_secret:  # lets the agent prove later that it is talking to this contact
+            fields = {**fields, TOKEN_FIELD: sender_token(phone)}
         existing = await self.get_contact(phone)
         if not existing:
             return await self._req(
                 "POST", "/api/v1/contacts/contacts/", json=self._contact_payload(phone, name, fields, tags)
             )
-        contact_id = existing.get("id") or existing.get("uuid")
-        old_tags = [t.get("name", t) if isinstance(t, dict) else t for t in existing.get("tags", [])]
+        old_tags = [t.get("name", t) if isinstance(t, dict) else t for t in existing.get("tags") or []]
         merged_tags = sorted(set(old_tags) | set(tags))
+        merged_fields = {**(existing.get("custom_fields") or {}), **fields}
         return await self._req(
             "PATCH",
-            f"/api/v1/contacts/contacts/{contact_id}/",
-            json=self._contact_payload(phone, name, fields, merged_tags),
+            f"/api/v1/contacts/contacts/{existing['id']}/",
+            json=self._contact_payload(phone, name, merged_fields, merged_tags),
         )
 
     async def assign_contact(self, phone: str, assignee_id: Any) -> dict | None:
@@ -86,8 +99,7 @@ class Kipps:
         existing = await self.get_contact(phone)
         if not existing:
             return None
-        cid = existing.get("id") or existing.get("uuid")
-        return await self._req("PATCH", f"/api/v1/contacts/contacts/{cid}/", json={"assignee": assignee_id})
+        return await self._req("PATCH", f"/api/v1/contacts/contacts/{existing['id']}/", json={"assignee": assignee_id})
 
     # ---------- WhatsApp (ACTION) ----------
     async def send_template(self, phone: str, template: str, params: list[str] | dict | None = None) -> dict:
@@ -96,7 +108,7 @@ class Kipps:
             body_params: Any = [{"name": k, "value": str(v)} for k, v in params.items()]
         else:
             body_params = [str(p) for p in (params or [])]
-        payload = {"to": phone, "template_name": template, "body": body_params}
+        payload = {"to": phone, "template_name": template, "parameters": body_params}
         if self.s.kipps_whatsapp_agent_uuid:
             payload["agent_uuid"] = self.s.kipps_whatsapp_agent_uuid
         if self.s.dry_run:

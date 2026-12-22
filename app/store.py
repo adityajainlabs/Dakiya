@@ -69,3 +69,15 @@ async def latest_by_phone(phone: str, limit: int = 3) -> list[Order]:
 async def by_awb(awb: str) -> Order | None:
     doc = await store_orders().find_one({get_settings().f_awb: awb})
     return _to_order(doc) if doc else None
+
+
+async def shipped(limit: int = 200) -> list[Order]:
+    """Newest orders that have an AWB: the ones worth asking the courier about."""
+    s = get_settings()
+    cursor = (
+        store_orders()
+        .find({s.f_awb: {"$exists": True, "$nin": [None, ""]}})
+        .sort(s.f_created_at, -1)
+        .limit(limit)
+    )
+    return [_to_order(d) async for d in cursor]

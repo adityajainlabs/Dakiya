@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dakiya | Demo panel</title>
+<style>
+  :root { --ink: #2b211c; --muted: #6f625a; --line: #e2d8ce; --brick: #9c3d24; --ok: #22633f; --bad: #a3261f; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, "Segoe UI", sans-serif; color: var(--ink); background: #fbf8f5; }
+  main, header { max-width: 1100px; margin: 0 auto; padding: 0 24px; }
+  header { padding-top: 24px; }
+  h1 { font: 700 28px/1.2 Georgia, serif; margin: 0 0 4px; }
+  header p { margin: 0; color: var(--muted); }
+  .seed { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin: 24px 0 12px; padding: 16px;
+          background: #fff; border: 1px solid var(--line); border-radius: 8px; }
+  label { flex: 1 1 180px; font-size: 13px; font-weight: 600; }
+  input, select { display: block; width: 100%; margin-top: 4px; padding: 8px 10px; font: inherit; font-weight: 400;
+                  border: 1px solid #9a8c82; border-radius: 6px; background: #fff; }
+  button { padding: 8px 14px; font: inherit; font-weight: 600; color: #fff; background: var(--brick); border: 0;
+           border-radius: 6px; cursor: pointer; }
+  button:hover { background: #7f2f1a; }
+  button.plain { color: var(--ink); background: #fff; border: 1px solid #9a8c82; }
+  button.plain:hover { background: #f1ebe5; }
+  button:disabled { opacity: .45; cursor: default; }
+  :focus-visible { outline: 3px solid #2f6fb0; outline-offset: 2px; }
+  #status { min-height: 44px; padding: 10px 14px; margin-bottom: 16px; border-radius: 6px; background: #f1ebe5; }
+  #status.ok { background: #e6f2ea; color: var(--ok); }
+  #status.bad { background: #fbe9e7; color: var(--bad); }
+  .order { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin-bottom: 12px; }
+  .top { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; }
+  .no { font-weight: 700; font-size: 17px; }
+  .meta { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+  .pill { font-size: 12px; font-weight: 700; padding: 2px 10px; border-radius: 999px; background: #efe7df; }
+  .pill.delivered, .pill.paid { background: #dcefe3; color: var(--ok); }
+  .pill.delivery_failed, .pill.returning, .pill.payment_pending { background: #fbe1dd; color: var(--bad); }
+  .reply { margin: 12px 0; padding: 10px 12px; border-left: 4px solid #25a05a; background: #f1f8f3; border-radius: 4px; }
+  .reply b { display: block; font-size: 12px; color: var(--muted); font-weight: 600; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .log { margin: 12px 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; }
+  .log li { padding: 2px 8px; border-radius: 4px; background: #eef1f6; color: #2d3f5e; }
+  .log-title { margin-top: 12px; font-size: 12px; font-weight: 600; color: var(--muted); }
+  .empty { color: var(--muted); padding: 24px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Dakiya demo panel</h1>
+  <p>Shop packing desk + mock courier. Works on localhost only. Each button changes what the WhatsApp agent answers.</p>
+</header>
+<main>
+  <form class="seed" id="seed">
+    <label>Customer name <input id="name" maxlength="80" value="Demo Customer" required></label>
+    <label>WhatsApp number <input id="phone" type="tel" required></label>
+    <label>Product <select id="product"></select></label>
+    <button type="submit">Add paid order</button>
+    <button type="button" class="plain" id="check">Check courier now</button>
+    <button type="button" class="plain" id="refresh">Refresh</button>
+  </form>
+  <div id="status" role="status">Loading orders...</div>
+  <div id="orders"></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const STAGES = [["out_for_delivery", "Out for delivery"], ["delivery_failed", "Delivery failed"],
+                ["delivered", "Delivered"], ["returning", "Returning (RTO)"]];
+let filled = false;
+
+function show(text, kind = "") { $("status").textContent = text; $("status").className = kind; }
+
+async function call(path, body) {
+  const r = await fetch("/demo-panel" + path, body === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Request failed (" + r.status + ")");
+  return data;
+}
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function actionButton(label, plain, run) {
+  const b = el("button", plain ? "plain" : "", label);
+  b.type = "button";
+  b.onclick = async () => {
+    try { await run(); await load("Done: " + label); } catch (e) { show(e.message, "bad"); }
+  };
+  return b;
+}
+
+function render(o) {
+  const card = el("article", "order");
+  const top = el("div", "top");
+  top.append(el("span", "no", o.order_no), el("span", "pill " + (o.payment_status || ""), o.payment_status || "?"),
+             el("span", "pill " + o.state, o.state.replaceAll("_", " ")));
+  card.append(top);
+  card.append(el("div", "meta", [o.item, o.name, "phone ..." + o.phone_tail, o.awb ? "AWB " + o.awb : "not shipped"]
+    .filter(Boolean).join(" · ")));
+  const reply = el("div", "reply");
+  reply.append(el("b", "", "WhatsApp agent will say"), document.createTextNode(o.agent_reply));
+  card.append(reply);
+  const actions = el("div", "actions");
+  if (!o.awb) {
+    actions.append(actionButton("Ship", false, () => call("/orders/" + encodeURIComponent(o.order_no) + "/ship", {})));
+  } else {
+    for (const [stage, label] of STAGES)
+      actions.append(actionButton(label, true,
+        () => call("/orders/" + encodeURIComponent(o.order_no) + "/stage", { stage })));
+  }
+  actions.append(actionButton("Resolve ticket", true,
+    () => call("/orders/" + encodeURIComponent(o.order_no) + "/resolve", {})));
+  card.append(actions);
+  if (o.dakiya_log.length) {
+    card.append(el("div", "log-title", "What Dakiya did (event log)"));
+    const log = el("ul", "log");
+    for (const e of o.dakiya_log) log.append(el("li", "", e.detail ? e.type + ": " + e.detail : e.type));
+    card.append(log);
+  }
+  return card;
+}
+
+async function load(message) {
+  try {
+    const data = await call("/orders");
+    if (!filled) {
+      $("phone").value = data.demo_phone || "";
+      for (const p of data.products) $("product").append(new Option(p.name, p.id));
+      filled = true;
+    }
+    $("orders").replaceChildren(...data.orders.map(render));
+    if (!data.orders.length) $("orders").append(el("p", "empty", "No demo orders yet. Add one above, or buy on /demo-store."));
+    show(message || data.orders.length + " demo order(s).", message ? "ok" : "");
+  } catch (e) { show(e.message, "bad"); }
+}
+
+$("seed").onsubmit = async (event) => {
+  event.preventDefault();
+  try {
+    const made = await call("/seed-order", { name: $("name").value, phone: $("phone").value, product_id: $("product").value });
+    await load("Added paid order " + made.order_no);
+  } catch (e) { show(e.message, "bad"); }
+};
+$("check").onclick = async () => {
+  try { const r = await call("/check-now", {}); await load("Courier checked: " + r.changed + " order(s) changed."); }
+  catch (e) { show(e.message, "bad"); }
+};
+$("refresh").onclick = () => load();
+load();
+</script>
+</body>
+</html>

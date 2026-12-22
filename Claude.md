@@ -7,7 +7,7 @@ Read this first in every session.
 **Kipps.AI** for the Kipps.AI Agentic AI Hackathon, Season 2 (Customer Support track).
 It handles: payment failed recovery, order tracking, failed delivery (NDR) rescue, returns, and escalation to a human.
 
-**Deadline: 20 Dec 2026, 11:59 PM IST.** Submission = working demo + video (max 5 min) + public GitHub repo
+**Deadline: 23 Dec 2026 (extended by Kipps from 20 Dec).** Submission = working demo + video (max 5 min) + public GitHub repo
 with a README that explains how Kipps.AI is used, plus an architecture diagram.
 
 ## Hackathon rules that shape the code
@@ -34,12 +34,14 @@ Switching to a real store should only need `.env` changes.
 - Every step is logged with `log_event` (Dakiya DB, `events` collection); `/stats` shows counts for the demo.
 
 Kipps API facts we know (from `https://backend.kipps.ai/api/schema/?format=json`):
-- Auth headers: `Authorization: Bearer <key>` and `X-Organization-ID`
-- Contacts: `/api/v1/contacts/contacts/` (POST, PATCH `{id}/`), `/api/v1/contacts/view-details/{phone}/`,
-  custom fields `/api/v1/contacts/custom-fields/`, tags `/api/v1/contacts/tags/`
-- Send template: `POST /integrations/whatsapp-agent/send-template/` with `to`, `template_name`, `body`, `agent_uuid`
+- Auth header: `Authorization: Api-Key <key>` (checked live; `Bearer` gives 401). `X-Organization-ID` is optional.
+- Contacts: `/api/v1/contacts/contacts/` (POST, PATCH `{id}/`) with `first_name`, `last_name`, `phone_number`,
+  `tags` (tag names), `custom_fields` (name → value). `/api/v1/contacts/view-details/{phone}/` returns
+  `"id": null` for an unknown number. Custom fields `/api/v1/contacts/custom-fields/`, tags `/api/v1/contacts/tags/`
+- Send template: `POST /integrations/whatsapp-agent/send-template/` with `to`, `template_name`, `parameters`, `agent_uuid`
 - Campaign trigger: `POST /campaign/webhook/{campaign_uuid}/inbound/` (free-form string key/values)
-- The exact JSON for contact custom fields/tags is **not confirmed**; `scripts/probe_kipps.py` prints it.
+- PATCH on a contact (checked live): `custom_fields` are merged (send `null` to clear one), `tags` are replaced.
+- Still **not confirmed**: the shape of `parameters` in send-template.
 
 ## Rules for working in this repo
 1. **One task at a time.** Do only what the current prompt asks. Keep changes small.

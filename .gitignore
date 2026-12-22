@@ -2,4 +2,11 @@
 __pycache__/
 *.pyc
 .venv/
+.pytest_cache/
 venv/
+probe_output.txt
+
+# Private until the issues are reported to Kipps (responsible disclosure)
+docs/security-report.md
+# Local Claude app config
+.claude/
