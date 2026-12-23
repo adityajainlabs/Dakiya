@@ -1,4 +1,5 @@
 """What Dakiya really sends to Kipps when DRY_RUN is off. Shapes were checked against the live API."""
+import asyncio
 import json
 
 import httpx
@@ -59,3 +60,17 @@ async def test_saved_contact_carries_its_sender_token(api, settings, monkeypatch
     monkeypatch.setattr(settings, "sender_token_secret", "test-sender-secret")
     await api["kipps"].upsert_contact(PHONE, fields={"order_no": "KI-1"})
     assert api["requests"][-1][2]["custom_fields"] == {"order_no": "KI-1", "dakiya_token": sender_token(PHONE)}
+
+
+async def test_templates_can_stay_off_while_contacts_are_live(api, settings, monkeypatch):
+    monkeypatch.setattr(settings, "send_templates", False)
+    assert await api["kipps"].send_template(PHONE, "dakiya_order_shipped", ["A", "KI-1"]) == {"dry_run": True}
+    assert api["requests"] == []
+
+
+async def test_background_save_answers_first_and_still_saves(api, settings, monkeypatch):
+    monkeypatch.setattr(settings, "kipps_save_in_background", True)
+    client = api["kipps"]
+    assert await client.upsert_contact(PHONE, fields={"order_no": "KI-1"}, tags=["ndr"]) == {"queued": True}
+    await asyncio.gather(*client._tasks)
+    assert api["requests"][-1][:2] == ("POST", "/api/v1/contacts/contacts/")

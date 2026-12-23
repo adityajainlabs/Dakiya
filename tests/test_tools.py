@@ -135,3 +135,56 @@ async def test_sender_check_without_a_secret_refuses_everyone(client, two_custom
     token = tokens(PHONE)
     monkeypatch.setattr(settings, "sender_token_secret", "")
     assert (await order_status(client, phone=f"{PHONE}.{token}"))["verified"] is False
+
+
+# ---------- voice calls: no token, so order number + last 4 digits of its mobile (VOICE_VERIFY) ----------
+@pytest.fixture
+def voice(tokens, settings, monkeypatch):
+    monkeypatch.setattr(settings, "voice_verify", True)
+
+
+@pytest.mark.parametrize("spoken", ["KI-1001", "ki 1001", "KI1001", "k i 1 0 0 1"])
+async def test_a_caller_with_order_number_and_last_4_digits_gets_that_order(client, two_customers, voice, spoken):
+    body = await order_status(client, phone="unknown", order_no=spoken, last4=PHONE[-4:])
+    assert order_numbers(body) == ["KI-1001"]
+
+
+async def test_a_caller_with_the_wrong_last_4_digits_gets_nothing(client, two_customers, sent, voice):
+    for params in ({"order_no": "KI-2002", "last4": PHONE[-4:]},   # my digits, someone else's order
+                   {"order_no": "KI-2002", "last4": "0000"},
+                   {"order_no": "KI-2002", "last4": OTHER_PHONE[-3:]},  # 3 digits are not enough
+                   {"order_no": "KI-2002"},
+                   {"last4": OTHER_PHONE[-4:]}):                    # digits alone never open anything
+        body = await order_status(client, phone="unknown", **params)
+        assert body["verified"] is False and "KI-2002" not in str(body)
+
+    r = await client.post("/tools/return-request", headers=KEY,
+                          json={"order_no": "KI-2002", "last4": "1234", "reason": "damaged"})
+    assert r.json()["verified"] is False
+    assert sent.contacts == []
+
+
+async def test_a_verified_caller_cannot_reach_another_order(client, two_customers, voice):
+    """Verified for KI-1001: the answer holds only that order, never the other customer's."""
+    body = await order_status(client, order_no="KI-1001", last4=PHONE[-4:])
+    assert order_numbers(body) == ["KI-1001"] and "KI-2002" not in str(body)
+
+
+async def test_voice_check_is_off_by_default(client, two_customers, tokens):
+    body = await order_status(client, phone="unknown", order_no="KI-1001", last4=PHONE[-4:])
+    assert body["verified"] is False
+
+
+async def test_a_caller_can_escalate_after_voice_check(client, two_customers, sent, voice):
+    r = await client.post("/tools/escalate", headers=KEY, json={
+        "order_no": "KI-1001", "last4": PHONE[-4:], "reason": "customer_asked_human", "summary": "wants a call"})
+    assert r.status_code == 200 and r.json().get("verified") is not False
+    assert sent.contacts and sent.contacts[0]["phone"] == PHONE
+
+
+async def test_a_refused_caller_is_told_the_next_step_not_the_order(client, two_customers, voice):
+    early = await order_status(client, phone="Unknown.Unknown", order_no="KI-1001")   # asked before the digits
+    wrong = await order_status(client, phone="Unknown.Unknown", order_no="KI-1001", last4="1210")
+    assert (early["need"], wrong["need"]) == ("last4", "confirm")
+    for body in (early, wrong):
+        assert body["verified"] is False and "orders" not in body and "Jaipur" not in str(body)

@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     # Kipps lets the LLM fill in `phone`, so a tool call must also carry that contact's token (app/sender.py).
     verify_sender: bool = False
     sender_token_secret: str = ""
+    voice_verify: bool = False  # voice calls: accept order number + last 4 digits of its mobile
     tracking_poll_seconds: int = 30      # how often Dakiya asks the courier about shipped orders
     feedback_delay_min: int = 120        # delivered -> ask for feedback
     ndr_reminder_min: int = 240          # delivery failed, customer silent -> remind
@@ -58,6 +59,8 @@ class Settings(BaseSettings):
     tools_api_key: str = "change-me"
     owner_phone: str = ""
     dry_run: bool = True
+    send_templates: bool = True  # false: save contacts for real, only log templates
+    kipps_save_in_background: bool = False  # true: tools answer first, the contact save follows
 
     # Demo storefront (/demo-store)
     demo_phone: str = ""

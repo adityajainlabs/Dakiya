@@ -2,6 +2,7 @@
 Every call must carry the X-Tool-Key header (TOOLS_API_KEY), because these return customer data.
 Responses are short and flat so the LLM can read them easily."""
 import hmac
+import re
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException
@@ -22,31 +23,76 @@ def require_key(x_tool_key: str = Header(default="")) -> None:
 
 
 NOT_VERIFIED = {"ok": False, "found": False, "verified": False,
-                "message": "Could not verify that this is the customer's own WhatsApp number. "
-                           "Pass `phone` exactly as given in your instructions. Do not share any order details.",
+                "message": "Could not verify who this is. Do not share any order details. "
+                           "On WhatsApp: pass `phone` exactly as given in your instructions. "
+                           "On a voice call: ask for the order number and the last 4 digits of the mobile "
+                           "number used for the order, then call again with `order_no` and `last4`.",
                 "reply": "Suraksha ke liye main sirf usi WhatsApp number ke order dikha sakta hoon jisse aap "
                          "abhi chat kar rahe hain. Kripya ek baar dobara message bhejiye."}
 
 
-async def sender(raw: str | None) -> tuple[str | None, bool]:
-    """(normalized phone, is it proven to be the customer who is chatting?). See app/sender.py for why."""
+def _refusal(order_no: str | None = None, last4: str | None = None) -> dict:
+    """Why we said no, as a next step the agent can act on. On a call the usual reasons are that it
+    asked too early (no digits yet) or that speech-to-text misheard a digit."""
+    if not (get_settings().voice_verify and order_no):
+        return NOT_VERIFIED
+    if len(re.sub(r"\D", "", last4 or "")) != 4:
+        return {**NOT_VERIFIED, "need": "last4",
+                "message": "Order number received. This is not a failure. Now ask ONLY for the last 4 digits of "
+                           "the MOBILE number used for the order (not digits of the order number), then call "
+                           "again with `order_no` and `last4`.",
+                "reply": "Ab us mobile number ke aakhri chaar ank bataiye jisse order kiya tha."}
+    return {**NOT_VERIFIED, "need": "confirm",
+            "message": "The order number or the 4 digits did not match; a digit may have been misheard. Read both "
+                       "back to the caller digit by digit, let them correct you, then call again. "
+                       "Do not share any order details.",
+            "reply": "Details match nahi hue. Main dobara bolti hoon, aap sahi kar dijiye."}
+
+
+async def sender(raw: str | None, order_no: str | None = None,
+                 last4: str | None = None) -> tuple[str | None, bool]:
+    """(normalized phone, is it proven to be this customer?). See app/sender.py for why.
+    WhatsApp proves it with the contact's token. A voice call has no token, so it may prove it with
+    two things the caller knows: the order number and the last 4 digits of the mobile on that order."""
     phone, token = split_sender(raw)
-    ok = is_sender(phone, token)
-    if not ok:
-        await log_event("tool_sender_rejected", phone)
-    return phone, ok
+    if is_sender(phone, token):
+        return phone, True
+    order = await _voice_order(order_no, last4)
+    if order:
+        await log_event("tool_voice_verified", order.phone, order_no=order.number)
+        return order.phone, True
+    await log_event("tool_sender_rejected", phone, voice_try=bool(order_no and last4))
+    return phone, False
+
+
+def _spoken_numbers(order_no: str) -> list[str]:
+    """Speech-to-text writes 'KI-CAC26184' as 'ki cac 26184' or 'KICAC26184': try those spellings too."""
+    compact = re.sub(r"[^A-Za-z0-9]", "", order_no).upper()
+    return list(dict.fromkeys([order_no.strip(), compact, f"{compact[:2]}-{compact[2:]}"]))
+
+
+async def _voice_order(order_no: str | None, last4: str | None) -> store.Order | None:
+    """The order, only if `last4` matches the mobile number saved on it. Off unless VOICE_VERIFY=true."""
+    digits = re.sub(r"\D", "", last4 or "")
+    if not (get_settings().voice_verify and order_no and len(digits) == 4):
+        return None
+    for number in _spoken_numbers(order_no):
+        order = await store.by_number(number)
+        if order and order.phone:
+            return order if hmac.compare_digest(order.phone[-4:], digits) else None
+    return None
 
 
 router = APIRouter(prefix="/tools", tags=["agent-tools"], dependencies=[Depends(require_key)])
 
 
 @router.get("/order-status")
-async def order_status(phone: str, order_no: str | None = None):
-    """'Mera order kahan hai?' Looks up the latest order(s) for this WhatsApp number."""
-    p, ok = await sender(phone)
+async def order_status(phone: str = "", order_no: str | None = None, last4: str | None = None):
+    """'Mera order kahan hai?' Looks up the latest order(s) for this customer."""
+    p, ok = await sender(phone, order_no, last4)
     if not ok:
-        return NOT_VERIFIED
-    orders = [await store.by_number(order_no)] if order_no else await store.latest_by_phone(p)
+        return _refusal(order_no, last4)
+    orders = await _orders(p, order_no)
     # Never leak another customer's order. `p and` matters: an invalid phone gives None, and an order
     # without a phone is also None. The phone search matches only the last 10 digits, so check it too.
     orders = [o for o in orders if p and o and o.phone == p]
@@ -60,6 +106,15 @@ async def order_status(phone: str, order_no: str | None = None):
     latest = out[0]
     return {"found": True, "orders": out, "latest_order_no": latest["order_no"],
             "latest_status": _status_word(latest), "reply": _reply_text(latest)}
+
+
+async def _orders(phone: str | None, order_no: str | None) -> list[store.Order | None]:
+    if not order_no:
+        return await store.latest_by_phone(phone)
+    for number in _spoken_numbers(order_no):
+        if order := await store.by_number(number):
+            return [order]
+    return []
 
 
 async def order_item(o: store.Order) -> dict:
@@ -111,7 +166,8 @@ def _reply_text(item: dict) -> str:
 
 
 class EscalateIn(BaseModel):
-    phone: str
+    phone: str = ""
+    last4: str | None = None  # voice calls only
     reason: str
     summary: str
     order_no: str | None = None
@@ -119,9 +175,9 @@ class EscalateIn(BaseModel):
 
 @router.post("/escalate")
 async def escalate_tool(body: EscalateIn):
-    p, ok = await sender(body.phone)
+    p, ok = await sender(body.phone, body.order_no, body.last4)
     if not ok:
-        return NOT_VERIFIED
+        return _refusal(body.order_no, body.last4)
     return await escalate(p, body.reason, body.summary, body.order_no)
 
 
@@ -134,7 +190,7 @@ async def _own_order(phone: str, order_no: str | None, ticket_kind: str | None =
     """The customer's own order, or None. Same rule as order-status: the phone must match exactly.
     Without an order number we prefer the order that has an open ticket of `ticket_kind`."""
     p = normalize_phone(phone)
-    found = [await store.by_number(order_no)] if order_no else await store.latest_by_phone(p)
+    found = await _orders(p, order_no)
     found = [o for o in found if p and o and o.phone == p]
     if ticket_kind:
         for o in found:
@@ -144,27 +200,33 @@ async def _own_order(phone: str, order_no: str | None, ticket_kind: str | None =
 
 
 class RescheduleIn(BaseModel):
-    phone: str
-    action: Literal["reattempt", "change_address"]
+    phone: str = ""
+    last4: str | None = None  # voice calls only
+    # A voice agent sometimes leaves `action` out or sends a long sentence as the date. A 422 there
+    # means dead air on the call, so we default to the plain re-attempt and trim instead of refusing.
+    action: Literal["reattempt", "change_address"] = "reattempt"
     order_no: str | None = None
-    preferred_date: str | None = Field(default=None, max_length=40)
-    note: str | None = Field(default=None, max_length=500)
+    preferred_date: str | None = None
+    note: str | None = None
 
 
 @router.post("/reschedule-delivery")
 async def reschedule_delivery(body: RescheduleIn):
     """After a failed delivery: the customer wants it again (reattempt) or somewhere else (change_address)."""
-    p, ok = await sender(body.phone)
+    p, ok = await sender(body.phone, body.order_no, body.last4)
     if not ok:
-        return NOT_VERIFIED
+        return _refusal(body.order_no, body.last4)
     order = await _own_order(p, body.order_no, "ndr")
     if not order:
         return NOT_FOUND
-    return await delivery.customer_replied(order, body.action, body.preferred_date, body.note)
+    return await delivery.customer_replied(
+        order, body.action, (body.preferred_date or "")[:40] or None, (body.note or "")[:500] or None
+    )
 
 
 class ReturnIn(BaseModel):
-    phone: str
+    phone: str = ""
+    last4: str | None = None  # voice calls only
     reason: Literal["damaged", "wrong_item", "defective", "changed_mind"]
     order_no: str | None = None
     has_photo: bool = False
@@ -174,9 +236,9 @@ class ReturnIn(BaseModel):
 @router.post("/return-request")
 async def return_request(body: ReturnIn):
     """Checks the return policy and opens the request. Call it again with has_photo=true once a photo arrives."""
-    p, ok = await sender(body.phone)
+    p, ok = await sender(body.phone, body.order_no, body.last4)
     if not ok:
-        return NOT_VERIFIED
+        return _refusal(body.order_no, body.last4)
     order = await _own_order(p, body.order_no)
     if not order:
         return NOT_FOUND

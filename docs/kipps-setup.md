@@ -132,3 +132,24 @@ Then run `python -m scripts.probe_kipps <your number>` and share `probe_output.t
 5. Within ~1–2 min: `dakiya_payment_issue` arrives on your WhatsApp; the contact in Kipps gets
    `payment_status=failed` and tag `payment-issue`. `/stats` shows `payment_failed` and `payment_issue_msg_sent`.
 6. Retry and press **Success** → pending follow-up is cancelled and the contact gets tag `resolved`.
+
+## 8. Voice AI Agent: "Dakiya Voice" (same backend, on a call)
+Create Voice Agent → Blank. What we set (checked in the dashboard):
+
+- **AI**: welcome message in Hinglish; Knowledge Base "Dakiya Store Policy"; Gemini (our saved key).
+- **Speech Settings**: User Language **Hindi**, STT deepgram / Nova 3, TTS: see the end of this section. A test call
+  ran on Kipps credits with no STT/TTS key of our own.
+- **Functions** (type "API Function"): the same four as the WhatsApp agent, same URLs and `X-Tool-Key` header,
+  plus one more attribute on each: `last4` = last four digits of the mobile number used for the order.
+- **Instructions**: voice rules (one or two short sentences, no emojis, read order numbers slowly, never ask
+  for OTP/PIN) and the identity step: ask the order number, then the last four digits, and send them as
+  `order_no` and `last4` in every function call.
+
+Why `last4`: a browser test call has no contact, so `{{phone_number}}` and `{{dakiya_token}}` are empty.
+The backend accepts order number + last 4 digits only when `VOICE_VERIFY=true` (see README, "On a voice call").
+Checked on a "Get a call from agent" test call: `{{phone_number}}` and `{{dakiya_token}}` reached our function as `Unknown.Unknown`, so the caller's number is not available to functions there either.
+TTS: sarvam / Bulbul v3, voice Priya, language Hindi (an Indian woman's voice, to match the persona). Tuning: Max Endpointing Delay 1.2 s.
+Sarvam TTS ran on Kipps credits without our own Sarvam key (heard on test calls, 23 Dec).
+The agent writes Hindi words in Devanagari and keeps English words in English; romanised Hindi sounded unsteady in this voice. The greeting and the four "message before the tool" lines are in Devanagari for the same reason.
+
+Test: Test Agent → Web Call → "mera order kahan hai" → give the order number and the last four digits.

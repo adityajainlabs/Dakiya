@@ -228,3 +228,11 @@ async def test_another_customer_cannot_act_on_this_order(client, order, sent, mo
 async def test_new_tools_need_the_key(client, path):
     r = await client.post(f"/tools/{path}", json={"phone": PHONE, "action": "reattempt", "reason": "damaged"})
     assert r.status_code == 401
+
+
+async def test_reschedule_without_an_action_is_a_plain_reattempt_not_an_error(client, order, sent, clock, owner):
+    """A voice agent left `action` out once and got a 422, which is silence on a call."""
+    await courier_says(client, order, "delivery_failed")
+    body = await tool(client, "reschedule-delivery", preferred_date="kal shaam tak bhijwa dena, main thoda bahar hoon " * 3)
+    assert body["ok"] is True
+    assert sent.contacts[-1]["fields"]["ticket_status"] == "reattempt_requested"

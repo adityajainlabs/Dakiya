@@ -3,7 +3,7 @@
 **Order ki har khabar, WhatsApp par.**
 
 Dakiya is a WhatsApp post-purchase support agent for small Indian prepaid D2C stores, built on
-**Kipps.AI** (Contacts CMS + WhatsApp AI Agent) for the Kipps.AI Agentic AI Hackathon, Season 2
+**Kipps.AI** (Contacts CMS + WhatsApp AI Agent, with a Voice AI Agent on the same backend) for the Kipps.AI Agentic AI Hackathon, Season 2
 (Customer Support track).
 
 It handles the five things a store owner answers by hand every day: **payment failed**, **"where is my
@@ -45,6 +45,7 @@ flowchart LR
     C([Customer on WhatsApp])
     subgraph K[Kipps.AI]
         AG[WhatsApp AI Agent<br/>Knowledge Base + Functions]
+        VA[Voice AI Agent<br/>same Functions, Hindi]
         CT[(Contacts CMS<br/>custom fields + tags)]
         TP[WhatsApp templates]
         IN[Inbox: human takeover]
@@ -59,6 +60,8 @@ flowchart LR
     ST[(Store orders DB<br/>read-only)] --> FL
     CR[Courier: Delhivery or mock] --> WT --> FL
     C <--> AG
+    C -. phone call .-> VA
+    VA -- function call --> TL
     AG -- function call --> TL --> FL
     FL -- SAVE --> CT
     FL -- ACTION --> TP --> C
@@ -115,6 +118,7 @@ sequenceDiagram
 | **Contacts CMS** | API `/api/v1/contacts/...` | Every customer is a contact. Order, payment, delivery and ticket state live in 11 custom fields (`order_no`, `payment_status`, `delivery_status`, `awb`, `ticket_status`, `escalation_reason`, `ndr_attempts`, `ndr_action`, `return_reason`, `feedback_status`, `dakiya_token`) and 6 tags (`payment-issue`, `ndr`, `rto`, `return-request`, `escalated`, `resolved`) |
 | **WhatsApp AI Agent** | Dashboard | Talks to customers in Hindi, Hinglish or English and answers policy questions from the Knowledge Base |
 | **API Functions** | Dashboard → agent → Functions | The agent calls Dakiya: `get_order_status`, `reschedule_delivery`, `return_request`, `escalate` |
+| **Voice AI Agent** | Dashboard | "Dakiya Voice": the same four functions and Knowledge Base on a Hindi/Hinglish phone call (Deepgram STT, Sarvam Bulbul TTS), for customers who would rather talk than type |
 | **Contact placeholders in instructions** | `{{phone_number}}`, `{{dakiya_token}}` | Tell the agent which customer it is talking to, in a way the customer cannot fake (below) |
 | **WhatsApp templates** | API `/integrations/whatsapp-agent/send-template/` | Proactive messages: payment issue, shipped, out for delivery, delivery failed, reminders, return update, owner alert |
 | **Inbox** | Dashboard | A person takes over an escalated chat |
@@ -160,14 +164,23 @@ seconds and the agent timed out).
 Issues we found in Kipps itself while building this are being reported privately to the Kipps team
 (tech@kipps.ai) first, so the detailed write-up is not in this public repo.
 
+### On a voice call
+A call from the browser carries no contact, so there is no token. With `VOICE_VERIFY=true` a caller can
+instead prove who they are with two things they know: the **order number** and the **last 4 digits of the
+mobile number saved on that order**. Both must match; the digits alone open nothing, and a verified caller
+only ever gets that one order. This is weaker than the WhatsApp token (it is what a courier's phone line
+asks), so it is a separate switch and is off by default.
+
 ## What is verified, and what is not
 
 | Part | State |
 |---|---|
-| All flows (payment, tracking, NDR, returns, escalation, resolve) | Covered by 122 automated tests |
+| All flows (payment, tracking, NDR, returns, escalation, resolve) | Covered by 134 automated tests |
 | WhatsApp → Kipps agent → Dakiya tool → answer | Verified live on WhatsApp |
 | Sender check with `dakiya_token` | Verified live: own token passes, a missing or borrowed token is refused |
-| Kipps Contacts SAVE (fields + tags) | Verified live through the API |
+| Kipps Contacts SAVE (fields + tags) | Verified live: a demo order went ship → failed delivery → re-attempt → delivered, and the contact in Kipps showed `ndr`, `resolved`, `ndr_action=reattempt`, `delivery_status=delivered` |
+| Voice agent (order number + last 4 digits) | Verified on a real call (23 Dec): the caller said the order number and digits in Hindi, the agent read them back, `get_order_status` and `reschedule_delivery` ran, and the Kipps contact was updated. On an earlier call a misheard digit was refused, as it should be. Kipps did not pass the caller's number to functions, so this check is the only identity on a call |
+| WhatsApp replies after 22 Dec evening | Blocked by Meta error 131037 (the test number's display name is waiting for approval); replies are visible in the Kipps Inbox |
 | Proactive WhatsApp templates | Code and tests done; **not verified live** (templates need Meta approval, and the shape of `parameters` in Kipps's send-template API is still unconfirmed) |
 | Real Delhivery re-attempt API | Not implemented: with a real token a re-attempt is escalated to a person |
 
@@ -188,6 +201,16 @@ pip install -r requirements.txt
 copy .env.example .env          # then fill it in; keep DRY_RUN=true at first
 uvicorn app.main:app --reload
 ```
+
+Going live in steps (all in `.env`):
+
+| Setting | Meaning |
+|---|---|
+| `DRY_RUN=true` | Nothing is sent to Kipps; every SAVE and ACTION is only logged |
+| `DRY_RUN=false` + `SEND_TEMPLATES=false` | Contacts are saved for real; templates are only logged (use while Meta approves them) |
+| `KIPPS_SAVE_IN_BACKGROUND=true` | A tool answers the agent first and saves the contact right after (a Kipps call takes 3-6 s) |
+| `VERIFY_SENDER=true` | `/tools/*` demand the contact's token (WhatsApp) |
+| `VOICE_VERIFY=true` | `/tools/*` also accept order number + last 4 digits (voice calls) |
 
 Local webhooks: run `ngrok http 8000` and set the Razorpay webhook URL to
 `https://<ngrok-id>.ngrok-free.app/webhooks/razorpay` (events: `payment.failed`, `payment.captured`, `order.paid`).
@@ -271,5 +294,5 @@ app/
   demo_store/      demo shop with Razorpay Checkout (test mode only) + demo panel
 scripts/           probes and simulators
 tests/             pytest tests (no real database or network)
-docs/              architecture image, Kipps setup, WhatsApp templates, store policy (KB), security report
+docs/              architecture image, Kipps setup (WhatsApp + voice), WhatsApp templates, store policy (KB), video script
 ```

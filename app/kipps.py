@@ -17,6 +17,7 @@ Checked against the live API and https://backend.kipps.ai/api/schema/ on 22 Dec 
 VERIFY: the shape of `parameters` (the schema allows anything). It can only be tested once a real
 template is approved.
 """
+import asyncio
 from typing import Any
 
 import httpx
@@ -39,6 +40,8 @@ class Kipps:
         if s.kipps_org_id:  # the key already belongs to one organisation, so this is optional
             headers["X-Organization-ID"] = s.kipps_org_id
         self.client = httpx.AsyncClient(base_url=s.kipps_base_url, timeout=20, headers=headers)
+        self._tasks: set[asyncio.Task] = set()        # keeps background saves alive until they finish
+        self._locks: dict[str, asyncio.Lock] = {}
 
     async def _req(self, method: str, path: str, **kw) -> Any:
         r = await self.client.request(method, path, **kw)
@@ -74,7 +77,23 @@ class Kipps:
         if self.s.dry_run:
             log.info("[DRY_RUN] upsert contact %s fields=%s tags=%s", phone, fields, tags)
             return {"dry_run": True}
+        if self.s.kipps_save_in_background:
+            # One Kipps call takes 3-6 s and a save needs two. An agent waiting on a tool gives up before
+            # that, so the save runs after we answer. Saves for one contact still run one after another.
+            task = asyncio.create_task(self._save_later(phone, name, fields, tags))
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+            return {"queued": True}
+        return await self._save(phone, name, fields, tags)
 
+    async def _save_later(self, phone: str, name: str | None, fields: dict, tags: list[str]) -> None:
+        async with self._locks.setdefault(phone, asyncio.Lock()):
+            try:
+                await self._save(phone, name, fields, tags)
+            except Exception:  # nobody awaits this task, so say it here
+                log.exception("Kipps contact save failed for a contact")
+
+    async def _save(self, phone: str, name: str | None, fields: dict, tags: list[str]) -> dict:
         if self.s.sender_token_secret:  # lets the agent prove later that it is talking to this contact
             fields = {**fields, TOKEN_FIELD: sender_token(phone)}
         existing = await self.get_contact(phone)
@@ -111,8 +130,10 @@ class Kipps:
         payload = {"to": phone, "template_name": template, "parameters": body_params}
         if self.s.kipps_whatsapp_agent_uuid:
             payload["agent_uuid"] = self.s.kipps_whatsapp_agent_uuid
-        if self.s.dry_run:
-            log.info("[DRY_RUN] template %s -> %s %s", template, phone, body_params)
+        if self.s.dry_run or not self.s.send_templates:
+            # SEND_TEMPLATES=false: contacts are live but templates wait (e.g. for Meta's approval)
+            log.info("[%s] template %s -> %s %s", "DRY_RUN" if self.s.dry_run else "TEMPLATES_OFF",
+                     template, phone, body_params)
             return {"dry_run": True}
         return await self._req("POST", "/integrations/whatsapp-agent/send-template/", json=payload)
 
